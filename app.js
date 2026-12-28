@@ -41,6 +41,7 @@
   const totalCount = $('#totalCount');
   const rootCount = $('#rootCount');
   const card = $('#wordCard');
+  const cardStage = $('.card-stage');
   const cardMeta = $('#cardMeta');
   const wordFullEl = $('#wordFull');
   const wordExplodedEl = $('#wordExploded');
@@ -59,8 +60,6 @@
   const readerTitle = $('#readerTitle');
   const readerSub = $('#readerSub');
   const favBtn = $('#favBtn');
-  const prevBtn = $('#prevBtn');
-  const nextBtn = $('#nextBtn');
   const nextRootBtn = $('#nextRootBtn');
   const toast = $('#toast');
   const quizTitle = $('#quizTitle');
@@ -115,7 +114,7 @@
     speakExampleBtn?.classList.remove('speaking');
   }
 
-  function speakText(text, button, rate = 0.88) {
+  function speakText(text, button, rate = 0.75) {
     if (!('speechSynthesis' in window)) {
       showToast('当前浏览器不支持语音朗读');
       return;
@@ -154,7 +153,8 @@
     homeView.classList.toggle('active', name === 'home');
     readerView.classList.toggle('active', name === 'reader');
     quizView.classList.toggle('active', name === 'quiz');
-    window.scrollTo({ top: 0 });
+    document.body.classList.toggle('reader-locked', name === 'reader');
+    if (name !== 'reader') window.scrollTo({ top: 0 });
   }
 
   function setMode(mode) {
@@ -194,6 +194,7 @@
   }
 
   function renderEmptyFavorites() {
+    removeSkeleton();
     readerTitle.textContent = '收藏夹';
     readerSub.textContent = '还没有收藏单词';
     card.innerHTML = `
@@ -203,8 +204,6 @@
       </div>`;
     progressBar.style.width = '0%';
     positionText.textContent = '0 / 0';
-    prevBtn.disabled = true;
-    nextBtn.disabled = true;
     nextRootBtn.classList.remove('show');
     favBtn.style.display = 'none';
   }
@@ -235,19 +234,54 @@
     }).join('');
   }
 
+  function updatePivot() {
+    const cardRect = card.getBoundingClientRect();
+    const buttonRect = explodeBtn.getBoundingClientRect();
+    if (!cardRect.height || !buttonRect.height) return;
+    const pivotY = ((buttonRect.top + buttonRect.height / 2 - cardRect.top) / cardRect.height) * 100;
+    card.style.setProperty('--pivot-y', `${pivotY}%`);
+  }
+
+  function showSkeleton() {
+    card.style.visibility = 'hidden';
+    cardStage.querySelector('.card-skeleton')?.remove();
+
+    const skeleton = document.createElement('div');
+    skeleton.className = 'card-skeleton';
+    skeleton.style.setProperty('--pivot-y', card.style.getPropertyValue('--pivot-y') || '78%');
+    skeleton.innerHTML = `
+      <div class="sk-line w40"></div>
+      <div class="sk-line sk-word"></div>
+      <div class="sk-box"></div>
+      <div class="sk-box"></div>
+      <div class="sk-line w50"></div>
+      <div class="sk-button"></div>
+    `;
+    cardStage.appendChild(skeleton);
+  }
+
+  function removeSkeleton() {
+    cardStage.querySelector('.card-skeleton')?.remove();
+    card.style.visibility = '';
+  }
+
   function renderCard(direction = '') {
     stopSpeaking();
     state.list = getCurrentList();
     if (!state.list.length) {
+      removeSkeleton();
       renderEmptyFavorites();
       return;
     }
 
     const item = state.list[state.index];
     state.exploded = false;
-    card.classList.remove('exploded', 'swipe-left', 'swipe-right');
-    if (direction === 'left') card.classList.add('swipe-left');
-    if (direction === 'right') card.classList.add('swipe-right');
+    card.classList.remove('exploded', 'swing-next', 'swing-prev');
+    card.querySelector('.card-scroll')?.scrollTo({ top: 0 });
+    removeSkeleton();
+    requestAnimationFrame(updatePivot);
+    if (direction === 'left') card.classList.add('swing-next');
+    if (direction === 'right') card.classList.add('swing-prev');
 
     const typeLabel = item.card_type === '派生词' ? '派生词' : '母词';
     readerTitle.textContent = state.mode === 'favorites'
@@ -294,8 +328,6 @@
     const total = state.list.length;
     progressBar.style.width = `${((state.index + 1) / total) * 100}%`;
     positionText.textContent = `${state.index + 1} / ${total}`;
-    prevBtn.disabled = state.index === 0;
-    nextBtn.disabled = state.index === total - 1;
 
     const isLast = state.index === total - 1;
     if (state.mode === 'root' && isLast) {
@@ -313,10 +345,16 @@
     if (state.animating) return;
     const nextIndex = state.index + delta;
     if (nextIndex < 0 || nextIndex >= state.list.length) return;
+
     state.animating = true;
-    state.index = nextIndex;
-    renderCard(delta > 0 ? 'left' : 'right');
-    setTimeout(() => { state.animating = false; }, 220);
+    updatePivot();
+    showSkeleton();
+
+    setTimeout(() => {
+      state.index = nextIndex;
+      renderCard(delta > 0 ? 'left' : 'right');
+      setTimeout(() => { state.animating = false; }, 480);
+    }, 260);
   }
 
   function toggleExplode() {
@@ -542,39 +580,21 @@
   explodeBtn.addEventListener('click', toggleExplode);
   speakWordBtn.addEventListener('click', () => {
     const item = state.list[state.index];
-    if (item?.word) speakText(item.word, speakWordBtn, 0.82);
+    if (item?.word) speakText(item.word, speakWordBtn, 0.75);
   });
   speakExampleBtn.addEventListener('click', () => {
     const item = state.list[state.index];
     if (item?.example_en) {
-      speakText(item.example_en, speakExampleBtn, 0.92);
+      speakText(item.example_en, speakExampleBtn, 0.75);
     } else {
       showToast('当前卡片暂无例句');
     }
   });
   favBtn.addEventListener('click', toggleFavorite);
-  prevBtn.addEventListener('click', () => go(-1));
-  nextBtn.addEventListener('click', () => go(1));
   nextRootBtn.addEventListener('click', () => {
     const no = nextRootBtn.dataset.next;
     if (no) openRoot(no);
   });
-
-  let touchX = null;
-  let touchY = null;
-  card.addEventListener('touchstart', e => {
-    touchX = e.changedTouches[0].clientX;
-    touchY = e.changedTouches[0].clientY;
-  }, { passive: true });
-  card.addEventListener('touchend', e => {
-    if (touchX === null) return;
-    const dx = e.changedTouches[0].clientX - touchX;
-    const dy = e.changedTouches[0].clientY - touchY;
-    if (Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy) * 1.3) {
-      go(dx < 0 ? 1 : -1);
-    }
-    touchX = touchY = null;
-  }, { passive: true });
 
   document.addEventListener('keydown', e => {
     if (!readerView.classList.contains('active')) return;
@@ -592,6 +612,8 @@
     if (document.hidden) stopSpeaking();
   });
 
+  window.addEventListener('resize', updatePivot);
+  window.addEventListener('orientationchange', () => setTimeout(updatePivot, 250));
   setMode('learn');
   renderHome();
 })();
