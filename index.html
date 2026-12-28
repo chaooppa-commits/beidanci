@@ -58,17 +58,19 @@
           </div>
 
           <div class="word-area">
-            <div class="word-row">
-              <div id="wordFull" class="word-full"></div>
-              <button id="speakWordBtn" class="speak-btn" type="button" aria-label="朗读单词">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M11 5 6.5 9H3v6h3.5L11 19V5Z"></path>
-                  <path d="M15 9.5a4 4 0 0 1 0 5"></path>
-                  <path d="M17.5 7a7.5 7.5 0 0 1 0 10"></path>
-                </svg>
-              </button>
+            <div class="word-stage">
+              <div class="word-row">
+                <div id="wordFull" class="word-full"></div>
+                <button id="speakWordBtn" class="speak-btn" type="button" aria-label="朗读单词">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M11 5 6.5 9H3v6h3.5L11 19V5Z"></path>
+                    <path d="M15 9.5a4 4 0 0 1 0 5"></path>
+                    <path d="M17.5 7a7.5 7.5 0 0 1 0 10"></path>
+                  </svg>
+                </button>
+              </div>
+              <div id="wordExploded" class="word-exploded"></div>
             </div>
-            <div id="wordExploded" class="word-exploded"></div>
           </div>
 
           <div class="meaning-box">
@@ -87,8 +89,10 @@
                 </svg>
               </button>
             </div>
-            <p id="exampleEn" class="en"></p>
-            <p id="exampleZh" class="zh"></p>
+            <div class="example-text">
+              <p id="exampleEn" class="en"></p>
+              <p id="exampleZh" class="zh"></p>
+            </div>
           </div>
 
           <div id="derivativeBox" class="derivatives">

@@ -357,6 +357,45 @@
     }, 260);
   }
 
+  let swipeStartX = 0;
+  let swipeStartY = 0;
+  let swipeTracking = false;
+  let swipeLocked = false;
+
+  cardStage.addEventListener('touchstart', e => {
+    if (!readerView.classList.contains('active') || state.animating) return;
+    const touch = e.changedTouches[0];
+    swipeStartX = touch.clientX;
+    swipeStartY = touch.clientY;
+    swipeTracking = true;
+    swipeLocked = false;
+  }, { passive: true });
+
+  cardStage.addEventListener('touchmove', e => {
+    if (!swipeTracking || swipeLocked) return;
+    const touch = e.changedTouches[0];
+    const dx = touch.clientX - swipeStartX;
+    const dy = touch.clientY - swipeStartY;
+    if (Math.abs(dx) < 10 || Math.abs(dx) < Math.abs(dy) * 1.2) return;
+    swipeLocked = true;
+    e.preventDefault();
+  }, { passive: false });
+
+  cardStage.addEventListener('touchend', e => {
+    if (!swipeTracking) return;
+    const touch = e.changedTouches[0];
+    const dx = touch.clientX - swipeStartX;
+    const dy = touch.clientY - swipeStartY;
+    swipeTracking = false;
+    if (Math.abs(dx) < 56 || Math.abs(dx) < Math.abs(dy) * 1.2) return;
+    go(dx < 0 ? 1 : -1);
+  }, { passive: true });
+
+  cardStage.addEventListener('touchcancel', () => {
+    swipeTracking = false;
+    swipeLocked = false;
+  }, { passive: true });
+
   function toggleExplode() {
     state.exploded = !state.exploded;
     card.classList.toggle('exploded', state.exploded);
