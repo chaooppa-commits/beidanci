@@ -623,8 +623,10 @@
   }
 
   const AUDIO_SETTINGS_KEY = 'root-memory-audio-settings-v1';
+  const AUDIO_PLAYBACK_RATE = 0.8;
   const audioPlayer = new Audio();
   audioPlayer.preload = 'metadata';
+  audioPlayer.playbackRate = AUDIO_PLAYBACK_RATE;
   let audioQueue = [];
   let audioIndex = 0;
   let audioRepeatLeft = 1;
@@ -866,6 +868,7 @@
       audioPlayer.preload = 'auto';
       audioPlayer.src = srcToPlay;
       audioPlayer.currentTime = 0;
+      audioPlayer.playbackRate = AUDIO_PLAYBACK_RATE;
       audioPlayer.load();
 
       await waitForAudioReady(audioPlayer);
@@ -922,6 +925,14 @@
       showToast('当前词根还没有音频链接；可填写 audio_url/audio_file_id，或在脚本中配置音频文件夹');
       return;
     }
+
+    // 先作废旧队列和异步加载，避免切换词根后仍播放上一条。
+    audioLoadToken += 1;
+    audioPlayer.pause();
+    audioPlayer.removeAttribute('src');
+    audioPlayer.load();
+    revokeAudioObjectUrl();
+
     audioQueue = [{
       no: currentNo,
       url: SHEET_ROOT_META[currentNo]?.audio_url || '',
@@ -953,15 +964,23 @@
   }
 
   function toggleAudioPlayback() {
+    const currentNo = normalizeRootNo(state.rootNo);
+    const currentItem = audioQueue[audioIndex];
+    const isCurrentQueue = currentItem && normalizeRootNo(currentItem.no) === currentNo;
+
     if (audioPlaying) {
       pauseAudioPlayback();
       return;
     }
-    if (audioPlayer.src && audioQueue.length) {
+
+    // 只有当前队列确实属于当前词根时，才恢复播放。
+    if (audioPlayer.src && audioQueue.length && isCurrentQueue) {
+      audioPlayer.playbackRate = AUDIO_PLAYBACK_RATE;
       audioPlayer.play().catch(() => showToast('音频无法播放，请检查链接权限'));
       setAudioPlayingUI(true);
       return;
     }
+
     if (audioSettings.loopMode === 'all') startAllAudio();
     else startCurrentRootAudio();
   }
@@ -1043,8 +1062,16 @@
 
   function openRoot(rootNo) {
     saveRootImagery();
+    const nextRootNo = normalizeRootNo(rootNo);
+    const currentRootNo = normalizeRootNo(state.rootNo);
+
+    // 切换到另一个词根时，停止旧音频并清空旧队列。
+    if (nextRootNo !== currentRootNo) {
+      stopAudioPlayback();
+    }
+
     state.mode = 'root';
-    state.rootNo = normalizeRootNo(rootNo);
+    state.rootNo = nextRootNo;
     state.index = 0;
     state.exploded = false;
     state.list = getCurrentList();
