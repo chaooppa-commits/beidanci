@@ -713,12 +713,81 @@
     if (!match) throw new Error('无效的音频 data URI');
 
     const mime = match[1] === 'audio/mp3' ? 'audio/mpeg' : match[1];
-    const binary = atob(match[2].replace(/\s+/g, ''));
+    const base64 = match[2].replace(/\s+/g, '');
+    const binary = atob(base64);
     const bytes = new Uint8Array(binary.length);
     for (let i = 0; i < binary.length; i += 1) {
       bytes[i] = binary.charCodeAt(i);
     }
-    return URL.createObjectURL(new Blob([bytes], { type: mime }));
+
+    const header = Array.from(bytes.slice(0, 4))
+      .map(value => value.toString(16).padStart(2, '0'))
+      .join(' ');
+    const ascii = String.fromCharCode(...bytes.slice(0, 4));
+    const looksLikeMp3 = ascii.startsWith('ID3') ||
+      (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0);
+
+    console.log('音频二进制检查：', {
+      mime,
+      bytes: bytes.length,
+      header,
+      ascii,
+      looksLikeMp3
+    });
+
+    if (bytes.length < 128 || !looksLikeMp3) {
+      throw new Error(`接口返回的不是有效 MP3（${bytes.length} bytes，文件头 ${header}）`);
+    }
+
+    const blob = new Blob([bytes], { type: 'audio/mpeg' });
+    console.log('音频 Blob：', {
+      size: blob.size,
+      type: blob.type,
+      requestedMime: mime
+    });
+    return URL.createObjectURL(blob);
+  }
+
+  function waitForAudioReady(player, timeoutMs = 8000) {
+    return new Promise((resolve, reject) => {
+      if (player.readyState >= 3) {
+        resolve();
+        return;
+      }
+
+      const timer = setTimeout(() => {
+        cleanup();
+        reject(new Error(`音频加载超时，readyState=${player.readyState}`));
+      }, timeoutMs);
+
+      function cleanup() {
+        clearTimeout(timer);
+        player.removeEventListener('canplay', onCanPlay);
+        player.removeEventListener('loadedmetadata', onLoadedMetadata);
+        player.removeEventListener('error', onError);
+      }
+
+      function onCanPlay() {
+        cleanup();
+        resolve();
+      }
+
+      function onLoadedMetadata() {
+        if (Number.isFinite(player.duration) && player.duration > 0) {
+          cleanup();
+          resolve();
+        }
+      }
+
+      function onError() {
+        cleanup();
+        reject(new Error(`音频解码失败，code=${player.error ? player.error.code : 'unknown'}`));
+      }
+
+      player.addEventListener('canplay', onCanPlay);
+      player.addEventListener('loadedmetadata', onLoadedMetadata);
+      player.addEventListener('error', onError);
+    });
   }
 
   function stopAudioPlayback(resetQueue = true) {
@@ -794,14 +863,21 @@
         : dataUri;
 
       if (srcToPlay !== dataUri) currentAudioObjectUrl = srcToPlay;
+      audioPlayer.preload = 'auto';
       audioPlayer.src = srcToPlay;
       audioPlayer.currentTime = 0;
-      await audioPlayer.play();
+      audioPlayer.load();
 
+      await waitForAudioReady(audioPlayer);
       if (loadToken !== audioLoadToken) return;
+
+      await audioPlayer.play();
+      if (loadToken !== audioLoadToken) return;
+
       console.log('音频已加载：', {
         root: item.no,
         duration: audioPlayer.duration,
+        readyState: audioPlayer.readyState,
         src: srcToPlay.startsWith('blob:') ? 'blob:' : srcToPlay
       });
     } catch (error) {
@@ -1693,10 +1769,10 @@
     if (!audioPlayer.ended && !audioPlayer.seeking) setAudioPlayingUI(false);
   });
   audioPlayer.addEventListener('ended', handleAudioEnded);
-  audioPlayer.addEventListener('error', () => {
-    if (audioPlayer.src) {
-      showToast('音频加载失败，请检查 Drive 权限、链接类型或文件格式');
-      stopAudioPlayback();
+  audioPlayer.addEventListener('error', event => {
+    // playAudioItem 已负责捕获播放错误，这里避免重复弹错和重复停止。
+    if (audioPlayer.src && !audioLoadToken) {
+      console.warn('audio element error:', audioPlayer.error, event);
     }
   });
   syncAudioSettingsUI();
