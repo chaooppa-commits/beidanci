@@ -18,18 +18,28 @@
     return String(a).localeCompare(String(b), 'en');
   }
 
+  function normalizeRootNo(value) {
+    const raw = String(value || '').trim();
+    if (!raw) return '';
+    const match = raw.match(/\d+/);
+    return match ? String(Number(match[0])).padStart(3, '0') : raw;
+  }
+
   function buildRootMap(cards) {
     const map = new Map();
     cards.forEach(item => {
-      if (!map.has(item.root_no)) {
-        map.set(item.root_no, {
-          no: item.root_no,
+      const rootNo = normalizeRootNo(item.root_no);
+      if (!rootNo) return;
+      item.root_no = rootNo;
+      if (!map.has(rootNo)) {
+        map.set(rootNo, {
+          no: rootNo,
           root: item.root,
           meaning: item.root_meaning,
           cards: []
         });
       }
-      map.get(item.root_no).cards.push(item);
+      map.get(rootNo).cards.push(item);
     });
     return map;
   }
@@ -328,10 +338,11 @@
 
   function normalizeWord(row) {
     const item = normalizeSheetRow(row);
+    const rootNo = normalizeRootNo(item.root_no);
     return {
       id: item.card_id || item.word_id || '',
       card_id: item.card_id || item.word_id || '',
-      root_no: item.root_no || '',
+      root_no: rootNo,
       root: item.root || '',
       root_meaning: item.root_meaning || '',
       card_type: item.card_type || item.type || item.word_type || '母词',
@@ -349,7 +360,7 @@
   function normalizeRoot(row) {
     const item = normalizeSheetRow(row);
     return {
-      no: item.root_no || '',
+      no: normalizeRootNo(item.root_no),
       root: item.root || '',
       meaning: item.root_meaning || '',
       imagery: item.imagery || '',
@@ -386,6 +397,10 @@
       ROOT_MAP = buildRootMap(ALL_CARDS);
       ROOTS.length = 0;
       ROOTS.push(...[...ROOT_MAP.values()].sort((a, b) => compareRootNo(a.no, b.no)));
+    }
+
+    if (state.rootNo) {
+      state.rootNo = normalizeRootNo(state.rootNo);
     }
 
     sheetLoaded = true;
@@ -477,6 +492,7 @@
   }
 
   function renderOverview() {
+    state.rootNo = normalizeRootNo(state.rootNo);
     const root = ROOT_MAP.get(state.rootNo);
     if (!root) return;
 
@@ -654,13 +670,14 @@
     if (state.mode === 'favorites') {
       return ALL_CARDS.filter(w => FAV.has(w.id));
     }
-    return ROOT_MAP.get(state.rootNo)?.cards || [];
+    const rootNo = normalizeRootNo(state.rootNo);
+    return ROOT_MAP.get(rootNo)?.cards || [];
   }
 
   function openRoot(rootNo) {
     saveRootImagery();
     state.mode = 'root';
-    state.rootNo = rootNo;
+    state.rootNo = normalizeRootNo(rootNo);
     state.index = 0;
     state.exploded = false;
     state.list = getCurrentList();
