@@ -6,6 +6,18 @@
   let ALL_CARDS = window.CARDS || window.WORDS || [];
   let ROOT_MAP = new Map();
 
+  function rootNumber(value) {
+    const match = String(value || '').match(/\d+/);
+    return match ? Number(match[0]) : Number.MAX_SAFE_INTEGER;
+  }
+
+  function compareRootNo(a, b) {
+    const numA = rootNumber(a);
+    const numB = rootNumber(b);
+    if (numA !== numB) return numA - numB;
+    return String(a).localeCompare(String(b), 'en');
+  }
+
   function buildRootMap(cards) {
     const map = new Map();
     cards.forEach(item => {
@@ -24,10 +36,11 @@
 
   ROOT_MAP = buildRootMap(ALL_CARDS);
 
-  let ROOTS = [...ROOT_MAP.values()].sort((a, b) => a.no.localeCompare(b.no));
+  let ROOTS = [...ROOT_MAP.values()].sort((a, b) => compareRootNo(a.no, b.no));
   const FAV_KEY = 'root-memory-favorites-v2';
   const ROOT_IMAGES_KEY = 'root-memory-images-v1';
   const ROOT_IMAGERY_KEY = 'root-memory-imagery-v1';
+  const cloudImageCache = new Map();
   const FAV = new Set(JSON.parse(localStorage.getItem(FAV_KEY) || '[]'));
   const ROOT_IMAGES = JSON.parse(localStorage.getItem(ROOT_IMAGES_KEY) || '{}');
   const ROOT_IMAGERY = JSON.parse(localStorage.getItem(ROOT_IMAGERY_KEY) || '{}');
@@ -159,13 +172,24 @@
       return imageUrl;
     }
 
-    const response = await fetch(imageUrl, { cache: 'no-store' });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const text = (await response.text()).trim();
-    if (!text.startsWith('data:image/')) {
-      throw new Error(text || '图片接口未返回图片数据');
-    }
-    return text;
+    if (cloudImageCache.has(imageUrl)) return cloudImageCache.get(imageUrl);
+
+    const promise = fetch(imageUrl, { cache: 'no-store' })
+      .then(async response => {
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const text = (await response.text()).trim();
+        if (!text.startsWith('data:image/')) {
+          throw new Error(text || '图片接口未返回图片数据');
+        }
+        return text;
+      })
+      .catch(error => {
+        cloudImageCache.delete(imageUrl);
+        throw error;
+      });
+
+    cloudImageCache.set(imageUrl, promise);
+    return promise;
   }
 
   async function postSheetAction(action, payload) {
@@ -361,7 +385,7 @@
       ALL_CARDS = words;
       ROOT_MAP = buildRootMap(ALL_CARDS);
       ROOTS.length = 0;
-      ROOTS.push(...[...ROOT_MAP.values()].sort((a, b) => a.no.localeCompare(b.no)));
+      ROOTS.push(...[...ROOT_MAP.values()].sort((a, b) => compareRootNo(a.no, b.no)));
     }
 
     sheetLoaded = true;
@@ -502,6 +526,7 @@
           if (state.rootNo !== root.no) return;
           rootImage.src = dataUrl;
           rootImage.hidden = false;
+          rootImage.dispatchEvent(new Event('load', { bubbles: true }));
         })
         .catch(error => showImageError(error.message));
     } else {
