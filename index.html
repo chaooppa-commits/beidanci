@@ -48,6 +48,39 @@
         <button id="favBtn" class="fav-btn" type="button" aria-label="收藏">♡</button>
       </header>
 
+      <div class="reader-mode-bar">
+        <button id="overviewModeBtn" class="reader-mode-tab active" type="button">词汇总览</button>
+        <button id="cardModeBtn" class="reader-mode-tab" type="button">翻卡学习</button>
+      </div>
+
+      <div id="overviewPane" class="overview-pane">
+        <div class="root-sheet">
+          <h2 id="overviewRootTitle" class="root-sheet-title"></h2>
+
+          <div class="root-image-card">
+            <img id="rootImage" class="root-image" alt="词根手绘图片" hidden />
+            <button id="uploadImageBtn" class="image-upload" type="button" aria-label="上传或替换手绘图片">
+              <span class="upload-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="3" y="3" width="18" height="18" rx="4"></rect>
+                  <circle cx="8.5" cy="8.5" r="1.5"></circle>
+                  <path d="m21 15-5-5L5 21"></path>
+                </svg>
+              </span>
+            </button>
+            <input id="rootImageInput" type="file" accept="image/*" hidden />
+          </div>
+
+          <section class="imagery-editor">
+            <textarea id="rootImagery" rows="3" placeholder="例如：像绳子一样把东西聚集在一起"></textarea>
+            <div class="imagery-status" id="imageryStatus">自动保存到本机；接入表格后同步到 Google Sheets</div>
+          </section>
+
+          <div id="overviewList" class="overview-list"></div>
+        </div>
+      </div>
+
+      <div id="cardPane" class="card-pane" hidden>
       <div class="progress"><i id="progressBar"></i></div>
 
       <div class="card-stage">
@@ -110,6 +143,7 @@
       </div>
 
       <button id="nextRootBtn" class="next-root" type="button"></button>
+      </div>
     </section>
 
     <section id="quizView" class="view">

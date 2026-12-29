@@ -1,22 +1,39 @@
 (() => {
-  const ALL_CARDS = window.CARDS || window.WORDS || [];
-  const ROOT_MAP = new Map();
+  const SHEET_API_URL = 'https://script.google.com/macros/s/AKfycbwDhVp0PtAz6jMCQ36Ve4-7t0bIJ4aP6SzKr0loBdNovfYjBNeRUz5jBVhFHkA2i5h4SQ/exec';
+  const SHEET_CACHE_KEY = 'root-memory-sheet-cache-v1';
+  const SHEET_CACHE_TTL = 10 * 60 * 1000;
 
-  ALL_CARDS.forEach(item => {
-    if (!ROOT_MAP.has(item.root_no)) {
-      ROOT_MAP.set(item.root_no, {
-        no: item.root_no,
-        root: item.root,
-        meaning: item.root_meaning,
-        cards: []
-      });
-    }
-    ROOT_MAP.get(item.root_no).cards.push(item);
-  });
+  let ALL_CARDS = window.CARDS || window.WORDS || [];
+  let ROOT_MAP = new Map();
 
-  const ROOTS = [...ROOT_MAP.values()].sort((a, b) => a.no.localeCompare(b.no));
+  function buildRootMap(cards) {
+    const map = new Map();
+    cards.forEach(item => {
+      if (!map.has(item.root_no)) {
+        map.set(item.root_no, {
+          no: item.root_no,
+          root: item.root,
+          meaning: item.root_meaning,
+          cards: []
+        });
+      }
+      map.get(item.root_no).cards.push(item);
+    });
+    return map;
+  }
+
+  ROOT_MAP = buildRootMap(ALL_CARDS);
+
+  let ROOTS = [...ROOT_MAP.values()].sort((a, b) => a.no.localeCompare(b.no));
   const FAV_KEY = 'root-memory-favorites-v2';
+  const ROOT_IMAGES_KEY = 'root-memory-images-v1';
+  const ROOT_IMAGERY_KEY = 'root-memory-imagery-v1';
   const FAV = new Set(JSON.parse(localStorage.getItem(FAV_KEY) || '[]'));
+  const ROOT_IMAGES = JSON.parse(localStorage.getItem(ROOT_IMAGES_KEY) || '{}');
+  const ROOT_IMAGERY = JSON.parse(localStorage.getItem(ROOT_IMAGERY_KEY) || '{}');
+  const SHEET_ROOT_META = {};
+  let sheetLoaded = false;
+  let sheetLoading = false;
 
   const state = {
     view: 'home',
@@ -25,7 +42,8 @@
     index: 0,
     list: [],
     exploded: false,
-    animating: false
+    animating: false,
+    readerTab: 'overview'
   };
 
   const $ = sel => document.querySelector(sel);
@@ -61,6 +79,17 @@
   const readerSub = $('#readerSub');
   const favBtn = $('#favBtn');
   const nextRootBtn = $('#nextRootBtn');
+  const overviewModeBtn = $('#overviewModeBtn');
+  const cardModeBtn = $('#cardModeBtn');
+  const overviewPane = $('#overviewPane');
+  const cardPane = $('#cardPane');
+  const overviewList = $('#overviewList');
+  const overviewRootTitle = $('#overviewRootTitle');
+  const rootImage = $('#rootImage');
+  const uploadImageBtn = $('#uploadImageBtn');
+  const rootImageInput = $('#rootImageInput');
+  const rootImagery = $('#rootImagery');
+  const imageryStatus = $('#imageryStatus');
   const toast = $('#toast');
   const quizTitle = $('#quizTitle');
   const quizSub = $('#quizSub');
@@ -97,6 +126,367 @@
     localStorage.setItem(FAV_KEY, JSON.stringify([...FAV]));
     renderHome();
     updateFavButton();
+  }
+
+  function saveRootImages() {
+    try {
+      localStorage.setItem(ROOT_IMAGES_KEY, JSON.stringify(ROOT_IMAGES));
+      return true;
+    } catch (error) {
+      showToast('图片太大，浏览器本地存储失败');
+      return false;
+    }
+  }
+
+  async function postSheetAction(action, payload) {
+    const response = await fetch(SHEET_API_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ action, ...payload })
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data = await response.json();
+    if (!data.ok) throw new Error(data.error || '云端保存失败');
+    return data;
+  }
+
+  async function saveRootImagery(showMessage = false) {
+    if (!state.rootNo) return false;
+    const value = rootImagery.value.trim();
+    if (value) ROOT_IMAGERY[state.rootNo] = value;
+    else delete ROOT_IMAGERY[state.rootNo];
+
+    try {
+      localStorage.setItem(ROOT_IMAGERY_KEY, JSON.stringify(ROOT_IMAGERY));
+    } catch (error) {
+      imageryStatus.textContent = '本机保存失败：浏览器存储空间不足';
+      imageryStatus.classList.remove('saved');
+      return false;
+    }
+
+    try {
+      imageryStatus.textContent = '正在同步到 Google Sheets…';
+      imageryStatus.classList.remove('saved');
+      await postSheetAction('saveImagery', {
+        root_no: state.rootNo,
+        imagery: value
+      });
+      if (SHEET_ROOT_META[state.rootNo]) {
+        SHEET_ROOT_META[state.rootNo].imagery = value;
+        SHEET_ROOT_META[state.rootNo].updated_at = new Date().toISOString();
+      }
+      imageryStatus.textContent = '已同步到 Google Sheets';
+      imageryStatus.classList.add('saved');
+      if (showMessage) showToast('意象已保存');
+      return true;
+    } catch (error) {
+      imageryStatus.textContent = '已保存到本机；云端同步失败，稍后可重试';
+      imageryStatus.classList.add('saved');
+      console.warn('意象云端保存失败：', error);
+      return true;
+    }
+  }
+
+  function normalizeSheetRow(row) {
+    const normalized = {};
+    Object.entries(row || {}).forEach(([key, value]) => {
+      normalized[String(key).trim()] = value === null || value === undefined ? '' : String(value).trim();
+    });
+    return normalized;
+  }
+
+  function parseParts(partsText, decomposition) {
+    if (Array.isArray(partsText) && partsText.length) return partsText;
+    const raw = String(partsText || '').trim();
+    if (!raw) return [];
+
+    if (raw.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed;
+      } catch (error) {
+        // 继续按分隔文本处理。
+      }
+    }
+
+    // Sheets 中保存的是受控词素 HTML，例如：
+    // <span class="p-prefix">re-</span><span class="p-root">fer</span>
+    if (/<span\b[^>]*class="[^"]*\bp-(?:prefix|root|suffix)\b[^"]*"[^>]*>[\s\S]*?<\/span>/i.test(raw)) {
+      const wrapper = document.createElement('div');
+      wrapper.innerHTML = raw;
+      return [...wrapper.querySelectorAll('span')].map(span => {
+        const className = String(span.className || '');
+        const type = className.includes('p-prefix')
+          ? '前缀'
+          : className.includes('p-suffix')
+            ? '后缀'
+            : '词根';
+        return {
+          text: span.textContent.trim(),
+          type,
+          meaning: ''
+        };
+      }).filter(part => part.text);
+    }
+
+    return raw.split(/\s*;\s*/).filter(Boolean).map(item => {
+      const match = item.match(/^(.+?)\|(前缀|词根|后缀)(?:\|(.+))?$/);
+      if (match) {
+        return {
+          text: match[1],
+          type: match[2],
+          meaning: match[3] || ''
+        };
+      }
+      return { text: item, type: '', meaning: '' };
+    });
+  }
+
+  function parseDerivatives(derivativesText) {
+    const raw = String(derivativesText || '').trim();
+    if (!raw) return [];
+
+    if (raw.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          return parsed.map(item => typeof item === 'string'
+            ? { word: item, info: '' }
+            : {
+                word: item.word || item.derivative || '',
+                info: item.info || item.meaning || item.word_meaning || ''
+              }
+          ).filter(item => item.word);
+        }
+      } catch (error) {
+        // 继续按分隔文本处理。
+      }
+    }
+
+    return raw.split(/\s*;\s*/).filter(Boolean).map(item => {
+      const match = item.match(/^([A-Za-z][A-Za-z'-]*)\s*(.*)$/);
+      return {
+        word: match ? match[1] : item,
+        info: match ? match[2] : ''
+      };
+    });
+  }
+
+  function normalizeWord(row) {
+    const item = normalizeSheetRow(row);
+    return {
+      id: item.card_id || item.word_id || '',
+      card_id: item.card_id || item.word_id || '',
+      root_no: item.root_no || '',
+      root: item.root || '',
+      root_meaning: item.root_meaning || '',
+      card_type: item.card_type || item.type || item.word_type || '母词',
+      parent_word: item.parent_word || '',
+      word: item.word || '',
+      word_meaning: item.word_meaning || '',
+      decomposition: item.decomposition || '',
+      parts: parseParts(item.parts || item.decomposition, item.decomposition),
+      derivatives: parseDerivatives(item.derivatives || item.derivative_words),
+      example_en: item.example_en || '',
+      example_zh: item.example_zh || ''
+    };
+  }
+
+  function normalizeRoot(row) {
+    const item = normalizeSheetRow(row);
+    return {
+      no: item.root_no || '',
+      root: item.root || '',
+      meaning: item.root_meaning || '',
+      imagery: item.imagery || '',
+      image_url: item.image_url || '',
+      image_file_id: item.image_file_id || '',
+      image_status: item.image_status || '',
+      updated_at: item.updated_at || ''
+    };
+  }
+
+  function applySheetData(data) {
+    const words = Array.isArray(data.words) ? data.words.map(normalizeWord).filter(item => item.root_no && item.word) : [];
+    const roots = Array.isArray(data.roots) ? data.roots.map(normalizeRoot).filter(item => item.no) : [];
+
+    roots.forEach(root => {
+      const previous = SHEET_ROOT_META[root.no] || {};
+      SHEET_ROOT_META[root.no] = {
+        ...previous,
+        ...root,
+        imagery: root.imagery || previous.imagery || '',
+        image_url: root.image_url || previous.image_url || '',
+        image_file_id: root.image_file_id || previous.image_file_id || ''
+      };
+      if (root.imagery && !ROOT_IMAGERY[root.no]) ROOT_IMAGERY[root.no] = root.imagery;
+      if (root.image_url && !ROOT_IMAGES[root.no]) ROOT_IMAGES[root.no] = root.image_url;
+    });
+
+    if (words.length) {
+      ALL_CARDS = words;
+      ROOT_MAP = buildRootMap(ALL_CARDS);
+      ROOTS.length = 0;
+      ROOTS.push(...[...ROOT_MAP.values()].sort((a, b) => a.no.localeCompare(b.no)));
+    }
+
+    sheetLoaded = true;
+    renderHome();
+    if (state.view === 'reader' && state.rootNo) {
+      if (state.readerTab === 'overview') renderOverview();
+      else renderCard();
+    }
+  }
+
+  function readSheetCache() {
+    try {
+      const cached = JSON.parse(localStorage.getItem(SHEET_CACHE_KEY) || 'null');
+      if (!cached || !cached.data || Date.now() - cached.savedAt > SHEET_CACHE_TTL) return null;
+      return cached.data;
+    } catch (error) {
+      return null;
+    }
+  }
+
+  function writeSheetCache(data) {
+    try {
+      localStorage.setItem(SHEET_CACHE_KEY, JSON.stringify({
+        savedAt: Date.now(),
+        data
+      }));
+    } catch (error) {
+      // 缓存失败不影响当前会话。
+    }
+  }
+
+  async function loadSheetData(force = false) {
+    if (sheetLoading) return;
+    if (sheetLoaded && !force) return;
+
+    const cached = readSheetCache();
+    if (cached) applySheetData(cached);
+
+    sheetLoading = true;
+    try {
+      const response = await fetch(`${SHEET_API_URL}?type=all`, {
+        method: 'GET',
+        cache: 'no-store'
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const data = await response.json();
+      if (!data.ok) throw new Error(data.error || '表格接口返回失败');
+      applySheetData(data);
+      writeSheetCache(data);
+    } catch (error) {
+      // 外网或权限异常时继续使用本地数据和缓存。
+      console.warn('Google Sheets 加载失败，已使用本地数据：', error);
+    } finally {
+      sheetLoading = false;
+    }
+  }
+
+  function partClass(type) {
+    if (type === '前缀') return 'p-prefix';
+    if (type === '后缀') return 'p-suffix';
+    return 'p-root';
+  }
+
+  function partsHtml(parts, fallback = '') {
+    const parsedParts = Array.isArray(parts) && parts.length
+      ? parts
+      : parseParts(fallback, fallback);
+
+    if (parsedParts.length) {
+      return parsedParts.map(part =>
+        `<span class="${partClass(part.type)}">${escapeHtml(part.text)}</span>`
+      ).join(' ');
+    }
+
+    const raw = String(fallback || '');
+    // 仅放行受控词素标签，避免普通文本被当成 HTML 注入。
+    return /^(?:\s*<span\b[^>]*class="[^"]*\bp-(?:prefix|root|suffix)\b[^"]*"[^>]*>[\s\S]*?<\/span>\s*)+$/.test(raw)
+      ? raw
+      : escapeHtml(raw);
+  }
+
+  function partsForDerivative(mother, derivativeWord) {
+    const standalone = state.list.find(card =>
+      card.card_type === '派生词' && card.word === derivativeWord && card.parent_word === mother.word
+    );
+    const parts = standalone?.parts?.length ? standalone.parts : mother.parts;
+    const fallback = standalone?.decomposition || mother.decomposition || '';
+    return partsHtml(parts, fallback);
+  }
+
+  function renderOverview() {
+    const root = ROOT_MAP.get(state.rootNo);
+    if (!root) return;
+
+    const sheetMeta = SHEET_ROOT_META[root.no] || {};
+    readerTitle.textContent = `${root.no} · ${root.root}`;
+    readerSub.textContent = root.meaning;
+    overviewRootTitle.textContent = `${root.no} · ${root.root}（${root.meaning}）`;
+    rootImagery.value = ROOT_IMAGERY[root.no] || sheetMeta.imagery || '';
+    imageryStatus.textContent = sheetLoaded
+      ? '已从 Google Sheets 读取；编辑后先保存在本机'
+      : '自动保存到本机；接入表格后同步到 Google Sheets';
+    imageryStatus.classList.remove('saved');
+    const imageData = ROOT_IMAGES[root.no] || sheetMeta.image_url || '';
+    const imageCard = rootImage.closest('.root-image-card');
+    if (imageData) {
+      rootImage.src = imageData;
+      rootImage.hidden = false;
+      imageCard.classList.add('has-image');
+      uploadImageBtn.setAttribute('aria-label', '替换手绘图片');
+    } else {
+      rootImage.removeAttribute('src');
+      rootImage.hidden = true;
+      imageCard.classList.remove('has-image');
+      uploadImageBtn.setAttribute('aria-label', '上传手绘图片');
+    }
+
+    const motherCards = root.cards.filter(card => {
+      const type = String(card.card_type || '').trim();
+      return !type || type === '母词' || type === '单词' || type === '主词';
+    });
+    overviewList.innerHTML = motherCards.length ? motherCards.map(item => {
+      const parts = partsHtml(item.parts, item.decomposition);
+      const derivatives = item.derivatives?.length
+        ? `<div class="overview-derivatives">${item.derivatives.map(d => `
+            <div class="overview-derivative">${escapeHtml(partsForDerivative(item, d.word))} —— <b>${escapeHtml(d.word)}</b> ${escapeHtml(d.info || '')}</div>
+          `).join('')}</div>`
+        : '';
+      const example = item.example_en
+        ? `<div class="overview-example">
+             <p class="en">例句：${escapeHtml(item.example_en)}（${escapeHtml(item.example_zh || '')}）</p>
+           </div>`
+        : '';
+      return `
+        <article class="overview-word" data-card-index="${root.cards.indexOf(item)}">
+          <p class="overview-parts">${parts} —— <b>${escapeHtml(item.word)}</b> ${escapeHtml(item.word_meaning || '')}</p>
+          ${derivatives}
+          ${example}
+          <button class="overview-open-card" type="button" data-open-index="${root.cards.indexOf(item)}">进入该词翻卡学习</button>
+        </article>`;
+    }).join('') : `
+      <div class="overview-empty">
+        暂未识别到母词。请检查 Words 表中的“词根编号、单词、卡片类型”字段。
+      </div>`;
+  }
+
+  function setReaderTab(tab) {
+    state.readerTab = tab;
+    const overview = tab === 'overview';
+    overviewModeBtn.classList.toggle('active', overview);
+    cardModeBtn.classList.toggle('active', !overview);
+    overviewPane.hidden = !overview;
+    cardPane.hidden = overview;
+    if (overview) {
+      stopSpeaking();
+      renderOverview();
+    } else {
+      renderCard();
+    }
   }
 
   function showToast(text) {
@@ -174,13 +564,14 @@
   }
 
   function openRoot(rootNo) {
+    saveRootImagery();
     state.mode = 'root';
     state.rootNo = rootNo;
     state.index = 0;
     state.exploded = false;
     state.list = getCurrentList();
     showView('reader');
-    renderCard();
+    setReaderTab('overview');
   }
 
   function openFavorites() {
@@ -189,6 +580,7 @@
     state.exploded = false;
     state.list = getCurrentList();
     showView('reader');
+    setReaderTab('card');
     if (!state.list.length) renderEmptyFavorites();
     else renderCard();
   }
@@ -206,6 +598,7 @@
     positionText.textContent = '0 / 0';
     nextRootBtn.classList.remove('show');
     favBtn.style.display = 'none';
+    overviewList.innerHTML = '';
   }
 
   function updateFavButton() {
@@ -363,7 +756,7 @@
   let swipeLocked = false;
 
   cardStage.addEventListener('touchstart', e => {
-    if (!readerView.classList.contains('active') || state.animating) return;
+    if (!readerView.classList.contains('active') || state.readerTab !== 'card' || state.animating) return;
     const touch = e.changedTouches[0];
     swipeStartX = touch.clientX;
     swipeStartY = touch.clientY;
@@ -607,7 +1000,82 @@
     }
   });
   $('#favEntry').addEventListener('click', openFavorites);
-  $('#homeBtn').addEventListener('click', () => showView('home'));
+  $('#homeBtn').addEventListener('click', () => {
+    saveRootImagery();
+    showView('home');
+  });
+  overviewModeBtn.addEventListener('click', () => {
+    saveRootImagery();
+    setReaderTab('overview');
+  });
+  cardModeBtn.addEventListener('click', () => {
+    saveRootImagery();
+    setReaderTab('card');
+  });
+  uploadImageBtn.addEventListener('click', () => rootImageInput.click());
+  rootImageInput.addEventListener('change', async event => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file || !state.rootNo) return;
+
+    if (!file.type.startsWith('image/')) {
+      showToast('请选择图片文件');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      showToast('图片超过 5 MB，请先压缩');
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const dataUrl = reader.result;
+      ROOT_IMAGES[state.rootNo] = dataUrl;
+      saveRootImages();
+      renderOverview();
+      imageryStatus.textContent = '正在上传图片到 Google Drive…';
+      imageryStatus.classList.remove('saved');
+
+      try {
+        const result = await postSheetAction('uploadImage', {
+          root_no: state.rootNo,
+          root: SHEET_ROOT_META[state.rootNo]?.root || '',
+          data_url: dataUrl
+        });
+        ROOT_IMAGES[state.rootNo] = result.image_url;
+        saveRootImages();
+        SHEET_ROOT_META[state.rootNo] = {
+          ...(SHEET_ROOT_META[state.rootNo] || {}),
+          no: state.rootNo,
+          image_url: result.image_url,
+          image_file_id: result.image_file_id,
+          image_status: 'ready'
+        };
+        renderOverview();
+        imageryStatus.textContent = '图片已上传并写入 Google Sheets';
+        imageryStatus.classList.add('saved');
+        showToast('图片已上传');
+      } catch (error) {
+        imageryStatus.textContent = '图片已暂存本机；云端上传失败，可重新选择图片';
+        imageryStatus.classList.remove('saved');
+        console.warn('图片上传失败：', error);
+      }
+    };
+    reader.readAsDataURL(file);
+  });
+  rootImagery.addEventListener('input', () => {
+    imageryStatus.textContent = '正在编辑，离开本页时自动保存';
+    imageryStatus.classList.remove('saved');
+  });
+  rootImagery.addEventListener('blur', () => saveRootImagery());
+  overviewList.addEventListener('click', event => {
+    const button = event.target.closest('[data-open-index]');
+    if (!button) return;
+    saveRootImagery();
+    state.index = Number(button.dataset.openIndex);
+    state.exploded = false;
+    setReaderTab('card');
+  });
   $('#quizHomeBtn').addEventListener('click', () => showView('home'));
   $('#quizBackBtn').addEventListener('click', () => showView('home'));
   $('#quizRetryBtn').addEventListener('click', () => startQuiz(quizState.rootNo));
@@ -635,8 +1103,10 @@
     if (no) openRoot(no);
   });
 
+  window.addEventListener('pagehide', () => saveRootImagery());
+
   document.addEventListener('keydown', e => {
-    if (!readerView.classList.contains('active')) return;
+    if (!readerView.classList.contains('active') || state.readerTab !== 'card') return;
     if (e.key === 'ArrowLeft') go(-1);
     if (e.key === 'ArrowRight') go(1);
     if (e.key.toLowerCase() === 'e') toggleExplode();
@@ -655,4 +1125,5 @@
   window.addEventListener('orientationchange', () => setTimeout(updatePivot, 250));
   setMode('learn');
   renderHome();
+  loadSheetData();
 })();
