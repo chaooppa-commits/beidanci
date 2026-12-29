@@ -475,74 +475,30 @@ function serveAudio(e) {
   }
 
   if (!fileId) {
-    return audioTextResponse('Audio not found', 404);
+    return ContentService
+      .createTextOutput('Audio not found')
+      .setMimeType(ContentService.MimeType.TEXT);
   }
 
   try {
     var file = DriveApp.getFileById(fileId);
     var blob = file.getBlob();
-    var bytes = blob.getBytes();
     var contentType = blob.getContentType() || 'audio/mpeg';
-    var range = parseAudioRange(e.headers && e.headers.Range, bytes.length);
-
-    if (range) {
-      var start = range.start;
-      var end = range.end;
-      var slice = bytes.slice(start, end + 1);
-      var output = ContentService
-        .createTextOutput(slice)
-        .setMimeType(contentType);
-      output.setHeader('Content-Range', 'bytes ' + start + '-' + end + '/' + bytes.length);
-      output.setHeader('Accept-Ranges', 'bytes');
-      output.setHeader('Content-Length', String(slice.length));
-      output.setHeader('Cache-Control', 'public, max-age=3600');
-      return output;
+    if (contentType === 'application/octet-stream') {
+      contentType = 'audio/mpeg';
     }
 
-    var fullOutput = ContentService
-      .createTextOutput(bytes)
-      .setMimeType(contentType);
-    fullOutput.setHeader('Accept-Ranges', 'bytes');
-    fullOutput.setHeader('Content-Length', String(bytes.length));
-    fullOutput.setHeader('Cache-Control', 'public, max-age=3600');
-    return fullOutput;
+    var base64 = Utilities.base64Encode(blob.getBytes());
+    var dataUri = 'data:' + contentType + ';base64,' + base64;
+
+    return ContentService
+      .createTextOutput(dataUri)
+      .setMimeType(ContentService.MimeType.TEXT);
   } catch (error) {
-    return audioTextResponse('Audio read error: ' + error.message, 500);
+    return ContentService
+      .createTextOutput('Audio read error: ' + error.message)
+      .setMimeType(ContentService.MimeType.TEXT);
   }
-}
-
-function parseAudioRange(rangeHeader, totalSize) {
-  if (!rangeHeader) return null;
-  var match = String(rangeHeader).match(/bytes=(\d*)-(\d*)/i);
-  if (!match) return null;
-
-  var startText = match[1];
-  var endText = match[2];
-  var start;
-  var end;
-
-  if (startText === '' && endText !== '') {
-    var suffixLength = parseInt(endText, 10);
-    start = Math.max(0, totalSize - suffixLength);
-    end = totalSize - 1;
-  } else {
-    start = parseInt(startText, 10);
-    end = endText === '' ? totalSize - 1 : parseInt(endText, 10);
-  }
-
-  if (isNaN(start) || isNaN(end) || start < 0 || start >= totalSize) {
-    return null;
-  }
-  end = Math.min(end, totalSize - 1);
-  return { start: start, end: end };
-}
-
-function audioTextResponse(message, statusCode) {
-  var response = ContentService
-    .createTextOutput(message)
-    .setMimeType(ContentService.MimeType.TEXT);
-  response.setHeader('X-Audio-Status', String(statusCode));
-  return response;
 }
 
 

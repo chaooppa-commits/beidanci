@@ -51,6 +51,7 @@
   const ROOT_IMAGES_KEY = 'root-memory-images-v1';
   const ROOT_IMAGERY_KEY = 'root-memory-imagery-v1';
   const cloudImageCache = new Map();
+  const cloudAudioCache = new Map();
   const FAV = new Set(JSON.parse(localStorage.getItem(FAV_KEY) || '[]'));
   const ROOT_IMAGES = JSON.parse(localStorage.getItem(ROOT_IMAGES_KEY) || '{}');
   const ROOT_IMAGERY = JSON.parse(localStorage.getItem(ROOT_IMAGERY_KEY) || '{}');
@@ -711,51 +712,57 @@
     setAudioPlayingUI(false);
   }
 
-  function playAudioItem() {
+  async function loadCloudAudio(audioUrl) {
+    if (!audioUrl) return '';
+    if (!/^https?:\/\/script\.google\.com\/macros\/s\/[^/]*\/exec\?[^#]*type=audio/.test(audioUrl)) {
+      return audioUrl;
+    }
+    if (cloudAudioCache.has(audioUrl)) return cloudAudioCache.get(audioUrl);
+
+    const promise = fetch(audioUrl, { cache: 'no-store' })
+      .then(async response => {
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const text = (await response.text()).trim();
+        if (!text.startsWith('data:audio/')) {
+          throw new Error(text || '音频接口未返回合法的音频数据');
+        }
+        return text;
+      })
+      .catch(error => {
+        cloudAudioCache.delete(audioUrl);
+        throw error;
+      });
+
+    cloudAudioCache.set(audioUrl, promise);
+    return promise;
+  }
+
+  async function playAudioItem() {
     const item = audioQueue[audioIndex];
     if (!item) {
       stopAudioPlayback();
       return;
     }
+
     const url = normalizeDriveAudioUrl(item.url, item.fileId, item.no);
     if (!url) {
       showToast(`词根 ${item.no} 尚未配置音频链接`);
       advanceAudio(true);
       return;
     }
-    audioPlayer.src = url;
-    audioPlayer.currentTime = 0;
+
     setAudioPlayingUI(true);
+    showToast('正在加载音频...');
 
-    const onAudioError = () => {
-      const mediaError = audioPlayer.error;
-      const errorCode = mediaError ? mediaError.code : 'unknown';
-      const errorMap = {
-        1: '音频加载被中止',
-        2: '网络错误，无法读取音频',
-        3: '音频解码失败，文件可能不是有效 MP3',
-        4: '浏览器不支持该音频格式或链接'
-      };
-      const detail = [
-        `root=${item.no}`,
-        `code=${errorCode}`,
-        errorMap[errorCode] || '未知媒体错误',
-        `url=${url}`
-      ].join('\n');
-      console.warn('音频播放失败：', detail);
-      showToast(`${errorMap[errorCode] || '音频无法播放'}，请查看控制台`);
+    try {
+      const playableSrc = await loadCloudAudio(url);
+      audioPlayer.src = playableSrc;
+      audioPlayer.currentTime = 0;
+      await audioPlayer.play();
+    } catch (error) {
+      console.warn('音频播放失败：', error);
+      showToast('音频加载或播放失败，请查看控制台');
       stopAudioPlayback();
-    };
-
-    audioPlayer.addEventListener('error', onAudioError, { once: true });
-
-    const promise = audioPlayer.play();
-    if (promise?.catch) {
-      promise.catch(error => {
-        console.warn('音频播放失败：', error);
-        showToast('音频无法播放，请检查链接权限或文件格式');
-        stopAudioPlayback();
-      });
     }
   }
 
