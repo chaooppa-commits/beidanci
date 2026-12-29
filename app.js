@@ -152,6 +152,22 @@
     return directUrl;
   }
 
+  async function loadCloudImage(imageUrl) {
+    if (!imageUrl) return '';
+    if (/^data:image\//.test(imageUrl)) return imageUrl;
+    if (!/^https?:\/\/script\.google\.com\/macros\/s\/[^/]*\/exec\?[^#]*type=image/.test(imageUrl)) {
+      return imageUrl;
+    }
+
+    const response = await fetch(imageUrl, { cache: 'no-store' });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const text = (await response.text()).trim();
+    if (!text.startsWith('data:image/')) {
+      throw new Error(text || '图片接口未返回图片数据');
+    }
+    return text;
+  }
+
   async function postSheetAction(action, payload) {
     const response = await fetch(SHEET_API_URL, {
       method: 'POST',
@@ -456,26 +472,38 @@
     const imageCard = rootImage.closest('.root-image-card');
     const imageUrl = normalizeImageUrl(imageData, imageFileId);
 
-    rootImage.onerror = () => {
-      console.warn('图片加载失败：', imageUrl);
+    const showImageError = message => {
+      console.warn('图片加载失败：', message);
       rootImage.hidden = true;
       imageCard.classList.remove('has-image');
       imageCard.classList.add('image-load-error');
       const errorTip = imageCard.querySelector('.image-error-tip');
       if (errorTip) {
-        errorTip.textContent = '图片地址加载失败，请检查 Apps Script 图片读取接口或 Drive 权限';
+        errorTip.textContent = message || '图片地址加载失败，请检查 Apps Script 图片读取接口或 Drive 权限';
         errorTip.hidden = false;
       }
     };
 
+    rootImage.onerror = () => {
+      showImageError('图片地址加载失败，请检查 Apps Script 图片读取接口或 Drive 权限');
+    };
+
     if (imageUrl) {
-      rootImage.src = imageUrl;
-      rootImage.hidden = false;
+      rootImage.removeAttribute('src');
+      rootImage.hidden = true;
       imageCard.classList.add('has-image');
       imageCard.classList.remove('image-load-error');
       const errorTip = imageCard.querySelector('.image-error-tip');
       if (errorTip) errorTip.hidden = true;
       uploadImageBtn.setAttribute('aria-label', '替换手绘图片');
+
+      loadCloudImage(imageUrl)
+        .then(dataUrl => {
+          if (state.rootNo !== root.no) return;
+          rootImage.src = dataUrl;
+          rootImage.hidden = false;
+        })
+        .catch(error => showImageError(error.message));
     } else {
       rootImage.removeAttribute('src');
       rootImage.hidden = true;
@@ -1168,3 +1196,4 @@
   renderHome();
   loadSheetData();
 })();
+//（注：内容由AI生成）
