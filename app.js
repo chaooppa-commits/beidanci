@@ -763,12 +763,14 @@
 
     const item = state.list[state.index];
     state.exploded = false;
-    card.classList.remove('exploded', 'swing-next', 'swing-prev');
+    card.classList.remove('exploded', 'swing-next', 'swing-prev', 'card-entering');
+    card.style.transform = '';
     card.querySelector('.card-scroll')?.scrollTo({ top: 0 });
     removeSkeleton();
-    requestAnimationFrame(updatePivot);
-    if (direction === 'left') card.classList.add('swing-next');
-    if (direction === 'right') card.classList.add('swing-prev');
+    requestAnimationFrame(() => {
+      updatePivot();
+      card.classList.add('card-entering');
+    });
 
     const typeLabel = item.card_type === '派生词' ? '派生词' : '母词';
     readerTitle.textContent = state.mode === 'favorites'
@@ -828,26 +830,54 @@
     }
   }
 
+  function resetCardTransform() {
+    card.style.transition = 'transform .22s cubic-bezier(.2,.8,.2,1)';
+    card.style.transform = 'rotate(0deg)';
+    window.setTimeout(() => {
+      card.style.transition = '';
+    }, 230);
+  }
+
   function go(delta) {
     if (state.animating) return;
     const nextIndex = state.index + delta;
-    if (nextIndex < 0 || nextIndex >= state.list.length) return;
+    if (nextIndex < 0 || nextIndex >= state.list.length) {
+      resetCardTransform();
+      return;
+    }
 
     state.animating = true;
     updatePivot();
-    showSkeleton();
+    card.style.transition = 'transform .18s ease-out';
+    card.style.transform = `rotate(${delta > 0 ? -12 : 12}deg)`;
 
-    setTimeout(() => {
+    window.setTimeout(() => {
+      showSkeleton();
       state.index = nextIndex;
       renderCard(delta > 0 ? 'left' : 'right');
-      setTimeout(() => { state.animating = false; }, 480);
-    }, 260);
+      window.setTimeout(() => { state.animating = false; }, 260);
+    }, 180);
   }
 
   let swipeStartX = 0;
   let swipeStartY = 0;
   let swipeTracking = false;
   let swipeLocked = false;
+  let swipeDirection = 0;
+  let swipeAngle = 0;
+
+  function swipeAngleForDx(dx) {
+    const maxAngle = 18;
+    const threshold = 10;
+    const raw = Math.max(-maxAngle, Math.min(maxAngle, dx / 18));
+    return Math.abs(raw) <= threshold ? raw : Math.sign(raw) * threshold;
+  }
+
+  function applySwipeAngle(angle) {
+    swipeAngle = angle;
+    card.style.transition = 'none';
+    card.style.transform = `rotate(${angle}deg)`;
+  }
 
   cardStage.addEventListener('touchstart', e => {
     if (!readerView.classList.contains('active') || state.readerTab !== 'card' || state.animating) return;
@@ -856,16 +886,29 @@
     swipeStartY = touch.clientY;
     swipeTracking = true;
     swipeLocked = false;
+    swipeDirection = 0;
+    swipeAngle = 0;
   }, { passive: true });
 
   cardStage.addEventListener('touchmove', e => {
-    if (!swipeTracking || swipeLocked) return;
+    if (!swipeTracking) return;
     const touch = e.changedTouches[0];
     const dx = touch.clientX - swipeStartX;
     const dy = touch.clientY - swipeStartY;
-    if (Math.abs(dx) < 10 || Math.abs(dx) < Math.abs(dy) * 1.2) return;
-    swipeLocked = true;
+
+    if (!swipeLocked) {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      if (Math.abs(dx) < Math.abs(dy) * 1.15) {
+        swipeTracking = false;
+        return;
+      }
+      swipeLocked = true;
+      swipeDirection = dx < 0 ? 1 : -1;
+      updatePivot();
+    }
+
     e.preventDefault();
+    applySwipeAngle(swipeAngleForDx(dx));
   }, { passive: false });
 
   cardStage.addEventListener('touchend', e => {
@@ -874,13 +917,24 @@
     const dx = touch.clientX - swipeStartX;
     const dy = touch.clientY - swipeStartY;
     swipeTracking = false;
-    if (Math.abs(dx) < 56 || Math.abs(dx) < Math.abs(dy) * 1.2) return;
-    go(dx < 0 ? 1 : -1);
+
+    if (!swipeLocked || Math.abs(dx) < Math.abs(dy) * 1.15) {
+      resetCardTransform();
+      return;
+    }
+
+    const angle = swipeAngleForDx(dx);
+    if (Math.abs(angle) > 10) {
+      go(dx < 0 ? 1 : -1);
+    } else {
+      resetCardTransform();
+    }
   }, { passive: true });
 
   cardStage.addEventListener('touchcancel', () => {
     swipeTracking = false;
     swipeLocked = false;
+    resetCardTransform();
   }, { passive: true });
 
   function toggleExplode() {
