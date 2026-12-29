@@ -771,7 +771,7 @@
     const skeleton = cardStage.querySelector('.card-skeleton');
     if (skeleton) {
       skeleton.classList.add('skeleton-leave');
-      window.setTimeout(() => skeleton.remove(), 200);
+      window.setTimeout(() => skeleton.remove(), 300);
     }
     card.style.visibility = '';
   }
@@ -856,13 +856,47 @@
     }
   }
 
+  let holdTimer = null;
+  let holdBaselineAngle = 0;
+
+  function clearHoldTimer() {
+    if (holdTimer) {
+      window.clearTimeout(holdTimer);
+      holdTimer = null;
+    }
+  }
+
   function resetCardTransform() {
+    clearHoldTimer();
     card.style.transition = 'transform .22s cubic-bezier(.2,.8,.2,1), opacity .18s ease-out';
     card.style.transform = 'rotate(0deg)';
     card.style.opacity = '1';
     window.setTimeout(() => {
       card.style.transition = '';
     }, 230);
+  }
+
+  function startHoldTimer() {
+    clearHoldTimer();
+    holdBaselineAngle = swipeAngle;
+    holdTimer = window.setTimeout(() => {
+      holdTimer = null;
+      if (!swipeTracking && !state.animating && Math.abs(swipeAngle - holdBaselineAngle) <= 0.5) {
+        resetCardTransform();
+      }
+    }, 2000);
+  }
+
+  function cancelHoldIfMoved() {
+    if (holdTimer && Math.abs(swipeAngle - holdBaselineAngle) > 0.5) {
+      clearHoldTimer();
+    }
+  }
+
+  function resumeHoldTimer() {
+    if (!holdTimer && !swipeTracking && !state.animating && Math.abs(swipeAngle) >= 3) {
+      startHoldTimer();
+    }
   }
 
   function go(delta, fromAngle = 0) {
@@ -876,13 +910,14 @@
       return;
     }
 
+    clearHoldTimer();
     state.animating = true;
     updatePivot();
 
     const releaseAngle = Math.max(3, Math.min(10, Math.abs(fromAngle)));
     const targetAngle = delta > 0 ? -releaseAngle : releaseAngle;
-    card.style.transition = 'transform 120ms ease-out, opacity 120ms ease-out';
-    card.style.opacity = '0.3';
+    card.style.transition = 'opacity 300ms ease-out';
+    card.style.opacity = '0';
     card.style.transform = `rotate(${targetAngle}deg)`;
 
     window.setTimeout(() => {
@@ -900,9 +935,9 @@
         window.setTimeout(() => {
           skeleton?.remove();
           state.animating = false;
-        }, 200);
-      }, 120);
-    }, 120);
+        }, 300);
+      }, 0);
+    }, 300);
   }
 
   let swipeStartX = 0;
@@ -919,13 +954,16 @@
   }
 
   function applySwipeAngle(angle) {
+    const previousAngle = swipeAngle;
     swipeAngle = angle;
     const absAngle = Math.abs(angle);
+    cancelHoldIfMoved();
     const fadeProgress = Math.max(0, Math.min(1, (absAngle - 3) / 7));
     const opacity = 1 - fadeProgress * 0.7;
     card.style.transition = 'none';
     card.style.transform = `rotate(${angle}deg)`;
     card.style.opacity = String(opacity);
+    return previousAngle;
   }
 
   function beginSwipe(event) {
@@ -934,6 +972,8 @@
       resetCardTransform();
       return false;
     }
+    clearHoldTimer();
+    card.style.transition = 'none';
     const touch = event.changedTouches?.[0] || event;
     swipeStartX = touch.clientX;
     swipeStartY = touch.clientY;
@@ -941,7 +981,9 @@
     swipeLocked = false;
     swipeDirection = 0;
     swipeAngle = 0;
+    holdBaselineAngle = 0;
     swipePointerId = touch.identifier ?? event.pointerId ?? null;
+    card.style.transition = 'none';
     return true;
   }
 
@@ -965,7 +1007,9 @@
     }
 
     if (event.cancelable) event.preventDefault();
-    applySwipeAngle(swipeAngleForDx(dx));
+    const nextAngle = swipeAngleForDx(dx);
+    applySwipeAngle(nextAngle);
+    resumeHoldTimer();
   }
 
   function endSwipe(event) {
@@ -979,7 +1023,8 @@
     swipePointerId = null;
 
     if (!swipeLocked || Math.abs(dx) < Math.abs(dy) * 1.15) {
-      resetCardTransform();
+      if (Math.abs(swipeAngle) >= 3) startHoldTimer();
+      else resetCardTransform();
       return;
     }
 
@@ -991,15 +1036,18 @@
     }
   }
 
-  cardStage.addEventListener('touchstart', beginSwipe, { passive: true });
-  cardStage.addEventListener('touchmove', moveSwipe, { passive: false });
-  cardStage.addEventListener('touchend', endSwipe, { passive: true });
-  cardStage.addEventListener('touchcancel', () => {
+  function handleSwipeCancel() {
     swipeTracking = false;
     swipeLocked = false;
     swipePointerId = null;
-    resetCardTransform();
-  }, { passive: true });
+    if (Math.abs(swipeAngle) >= 3) startHoldTimer();
+    else resetCardTransform();
+  }
+
+  cardStage.addEventListener('touchstart', beginSwipe, { passive: true });
+  cardStage.addEventListener('touchmove', moveSwipe, { passive: false });
+  cardStage.addEventListener('touchend', endSwipe, { passive: true });
+  cardStage.addEventListener('touchcancel', handleSwipeCancel, { passive: true });
 
   cardStage.addEventListener('pointerdown', event => {
     if (event.pointerType === 'touch') return;
@@ -1013,12 +1061,7 @@
     if (event.pointerType === 'touch' || !swipeTracking) return;
     endSwipe(event);
   });
-  cardStage.addEventListener('pointercancel', () => {
-    swipeTracking = false;
-    swipeLocked = false;
-    swipePointerId = null;
-    resetCardTransform();
-  });
+  cardStage.addEventListener('pointercancel', handleSwipeCancel);
 
   function toggleExplode() {
     state.exploded = !state.exploded;
