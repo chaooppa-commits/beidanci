@@ -726,6 +726,29 @@
     audioPlayer.src = url;
     audioPlayer.currentTime = 0;
     setAudioPlayingUI(true);
+
+    const onAudioError = () => {
+      const mediaError = audioPlayer.error;
+      const errorCode = mediaError ? mediaError.code : 'unknown';
+      const errorMap = {
+        1: '音频加载被中止',
+        2: '网络错误，无法读取音频',
+        3: '音频解码失败，文件可能不是有效 MP3',
+        4: '浏览器不支持该音频格式或链接'
+      };
+      const detail = [
+        `root=${item.no}`,
+        `code=${errorCode}`,
+        errorMap[errorCode] || '未知媒体错误',
+        `url=${url}`
+      ].join('\n');
+      console.warn('音频播放失败：', detail);
+      showToast(`${errorMap[errorCode] || '音频无法播放'}，请查看控制台`);
+      stopAudioPlayback();
+    };
+
+    audioPlayer.addEventListener('error', onAudioError, { once: true });
+
     const promise = audioPlayer.play();
     if (promise?.catch) {
       promise.catch(error => {
