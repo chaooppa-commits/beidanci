@@ -54,6 +54,50 @@
       </div>
 
       <div id="overviewPane" class="overview-pane">
+        <div class="audio-fab-stack">
+          <button id="audioSettingsBtn" class="audio-fab settings" type="button" aria-label="音频播放设置">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="3"></circle>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"></path>
+            </svg>
+          </button>
+          <button id="audioPlayBtn" class="audio-fab play" type="button" aria-label="播放当前词根音频">
+            <svg id="audioPlayIcon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <path d="M8 5.5v13a1 1 0 0 0 1.54.84l10-6.5a1 1 0 0 0 0-1.68l-10-6.5A1 1 0 0 0 8 5.5Z"></path>
+            </svg>
+          </button>
+        </div>
+
+        <div id="audioSettingsPanel" class="audio-settings-panel" hidden>
+          <div class="audio-settings-head">
+            <b>音频播放设置</b>
+            <button id="audioSettingsClose" type="button" aria-label="关闭设置">×</button>
+          </div>
+          <label class="audio-setting-row">
+            <span>循环方式</span>
+            <select id="audioLoopMode">
+              <option value="single">单段循环</option>
+              <option value="all">全部循环</option>
+            </select>
+          </label>
+          <label class="audio-setting-row">
+            <span>播放顺序</span>
+            <select id="audioOrderMode">
+              <option value="asc">正序</option>
+              <option value="desc">倒序</option>
+            </select>
+          </label>
+          <label class="audio-setting-row">
+            <span>播放次数</span>
+            <select id="audioRepeatCount">
+              <option value="1">1 次</option>
+              <option value="2">2 次</option>
+              <option value="3">3 次</option>
+            </select>
+          </label>
+          <p class="audio-settings-tip">设置保存在本机；音频链接读取 Google Sheets 的 audio_url / audio_file_id 字段。</p>
+        </div>
+
         <div class="root-sheet">
           <h2 id="overviewRootTitle" class="root-sheet-title"></h2>
 

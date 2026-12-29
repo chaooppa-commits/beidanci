@@ -115,6 +115,14 @@
   const rootImagery = $('#rootImagery');
   const imageryStatus = $('#imageryStatus');
   const toast = $('#toast');
+  const audioPlayBtn = $('#audioPlayBtn');
+  const audioPlayIcon = $('#audioPlayIcon');
+  const audioSettingsBtn = $('#audioSettingsBtn');
+  const audioSettingsPanel = $('#audioSettingsPanel');
+  const audioSettingsClose = $('#audioSettingsClose');
+  const audioLoopMode = $('#audioLoopMode');
+  const audioOrderMode = $('#audioOrderMode');
+  const audioRepeatCount = $('#audioRepeatCount');
   const quizTitle = $('#quizTitle');
   const quizSub = $('#quizSub');
   const quizProgressText = $('#quizProgressText');
@@ -368,6 +376,8 @@
       image_url: item.image_url || '',
       image_file_id: item.image_file_id || '',
       image_status: item.image_status || '',
+      audio_url: item.audio_url || item.audio_link || item.audio || '',
+      audio_file_id: item.audio_file_id || item.audio_id || '',
       updated_at: item.updated_at || ''
     };
   }
@@ -383,7 +393,9 @@
         ...root,
         imagery: root.imagery || previous.imagery || '',
         image_url: root.image_url || previous.image_url || '',
-        image_file_id: root.image_file_id || previous.image_file_id || ''
+        image_file_id: root.image_file_id || previous.image_file_id || '',
+        audio_url: root.audio_url || previous.audio_url || '',
+        audio_file_id: root.audio_file_id || previous.audio_file_id || ''
       };
       if (root.imagery && !ROOT_IMAGERY[root.no]) ROOT_IMAGERY[root.no] = root.imagery;
       if (root.image_file_id) {
@@ -596,6 +608,8 @@
       stopSpeaking();
       renderOverview();
     } else {
+      pauseAudioPlayback();
+      renderCard();
       renderCard();
     }
   }
@@ -605,6 +619,201 @@
     toast.classList.add('show');
     clearTimeout(showToast.timer);
     showToast.timer = setTimeout(() => toast.classList.remove('show'), 1500);
+  }
+
+  const AUDIO_SETTINGS_KEY = 'root-memory-audio-settings-v1';
+  const audioPlayer = new Audio();
+  audioPlayer.preload = 'metadata';
+  let audioQueue = [];
+  let audioIndex = 0;
+  let audioRepeatLeft = 1;
+  let audioPlaying = false;
+
+  function loadAudioSettings() {
+    try {
+      return {
+        loopMode: 'single',
+        orderMode: 'asc',
+        repeatCount: 1,
+        ...JSON.parse(localStorage.getItem(AUDIO_SETTINGS_KEY) || '{}')
+      };
+    } catch (error) {
+      return { loopMode: 'single', orderMode: 'asc', repeatCount: 1 };
+    }
+  }
+
+  let audioSettings = loadAudioSettings();
+
+  function saveAudioSettings() {
+    localStorage.setItem(AUDIO_SETTINGS_KEY, JSON.stringify(audioSettings));
+  }
+
+  function syncAudioSettingsUI() {
+    audioLoopMode.value = audioSettings.loopMode;
+    audioOrderMode.value = audioSettings.orderMode;
+    audioRepeatCount.value = String(audioSettings.repeatCount);
+  }
+
+  function normalizeDriveAudioUrl(url, fileId, rootNo = '') {
+    const direct = String(url || '').trim();
+    const id = String(fileId || '').trim();
+    if (direct && /^https?:\/\//i.test(direct)) {
+      if (/drive\.google\.com\/file\/d\/([^/]+)/i.test(direct)) {
+        const matched = direct.match(/drive\.google\.com\/file\/d\/([^/]+)/i);
+        return `https://drive.google.com/uc?export=download&id=${encodeURIComponent(matched[1])}`;
+      }
+      if (/drive\.google\.com\/open\?id=([^&]+)/i.test(direct)) {
+        const matched = direct.match(/drive\.google\.com\/open\?id=([^&]+)/i);
+        return `https://drive.google.com/uc?export=download&id=${encodeURIComponent(matched[1])}`;
+      }
+      return direct;
+    }
+    if (id) return `${SHEET_API_URL}?type=audio&file_id=${encodeURIComponent(id)}`;
+    if (rootNo) return `${SHEET_API_URL}?type=audio&root_no=${encodeURIComponent(normalizeRootNo(rootNo))}`;
+    return '';
+  }
+
+  function getRootAudioUrl(rootNo) {
+    const no = normalizeRootNo(rootNo);
+    const meta = SHEET_ROOT_META[no] || {};
+    return normalizeDriveAudioUrl(meta.audio_url, meta.audio_file_id, no);
+  }
+
+  function getAudioRoots() {
+    const roots = ROOTS.map(root => root.no).filter(Boolean);
+    return audioSettings.orderMode === 'desc' ? roots.reverse() : roots;
+  }
+
+  function setAudioPlayingUI(playing) {
+    audioPlaying = playing;
+    audioPlayBtn?.classList.toggle('playing', playing);
+    audioPlayIcon.innerHTML = playing
+      ? '<path d="M7 5h3v14H7V5Zm7 0h3v14h-3V5Z"></path>'
+      : '<path d="M8 5.5v13a1 1 0 0 0 1.54.84l10-6.5a1 1 0 0 0 0-1.68l-10-6.5A1 1 0 0 0 8 5.5Z"></path>';
+  }
+
+  function stopAudioPlayback(resetQueue = true) {
+    audioPlayer.pause();
+    audioPlayer.removeAttribute('src');
+    audioPlayer.load();
+    if (resetQueue) {
+      audioQueue = [];
+      audioIndex = 0;
+      audioRepeatLeft = 1;
+    }
+    setAudioPlayingUI(false);
+  }
+
+  function pauseAudioPlayback() {
+    audioPlayer.pause();
+    setAudioPlayingUI(false);
+  }
+
+  function playAudioItem() {
+    const item = audioQueue[audioIndex];
+    if (!item) {
+      stopAudioPlayback();
+      return;
+    }
+    const url = normalizeDriveAudioUrl(item.url, item.fileId, item.no);
+    if (!url) {
+      showToast(`词根 ${item.no} 尚未配置音频链接`);
+      advanceAudio(true);
+      return;
+    }
+    audioPlayer.src = url;
+    audioPlayer.currentTime = 0;
+    setAudioPlayingUI(true);
+    const promise = audioPlayer.play();
+    if (promise?.catch) {
+      promise.catch(error => {
+        console.warn('音频播放失败：', error);
+        showToast('音频无法播放，请检查链接权限或文件格式');
+        stopAudioPlayback();
+      });
+    }
+  }
+
+  function advanceAudio(skipCurrent = false) {
+    if (!audioQueue.length) return;
+    if (!skipCurrent) {
+      audioRepeatLeft -= 1;
+      if (audioRepeatLeft > 0) {
+        playAudioItem();
+        return;
+      }
+    }
+
+    if (audioIndex < audioQueue.length - 1) {
+      audioIndex += 1;
+      audioRepeatLeft = audioSettings.repeatCount;
+      playAudioItem();
+      return;
+    }
+
+    if (audioSettings.loopMode === 'all') {
+      audioIndex = 0;
+      audioRepeatLeft = audioSettings.repeatCount;
+      playAudioItem();
+      return;
+    }
+
+    stopAudioPlayback();
+  }
+
+  function startCurrentRootAudio() {
+    const currentNo = normalizeRootNo(state.rootNo);
+    const currentUrl = getRootAudioUrl(currentNo);
+    if (!currentUrl) {
+      showToast('当前词根还没有音频链接；可填写 audio_url/audio_file_id，或在脚本中配置音频文件夹');
+      return;
+    }
+    audioQueue = [{
+      no: currentNo,
+      url: SHEET_ROOT_META[currentNo]?.audio_url || '',
+      fileId: SHEET_ROOT_META[currentNo]?.audio_file_id || ''
+    }];
+    audioIndex = 0;
+    audioRepeatLeft = audioSettings.repeatCount;
+    playAudioItem();
+  }
+
+  function startAllAudio() {
+    const roots = getAudioRoots();
+    audioQueue = roots.map(no => {
+      const meta = SHEET_ROOT_META[no] || {};
+      return {
+        no,
+        url: meta.audio_url || '',
+        fileId: meta.audio_file_id || ''
+      };
+    }).filter(item => item.url || item.fileId);
+
+    if (!audioQueue.length) {
+      showToast('还没有可用的音频链接');
+      return;
+    }
+    audioIndex = 0;
+    audioRepeatLeft = audioSettings.repeatCount;
+    playAudioItem();
+  }
+
+  function toggleAudioPlayback() {
+    if (audioPlaying) {
+      pauseAudioPlayback();
+      return;
+    }
+    if (audioPlayer.src && audioQueue.length) {
+      audioPlayer.play().catch(() => showToast('音频无法播放，请检查链接权限'));
+      setAudioPlayingUI(true);
+      return;
+    }
+    if (audioSettings.loopMode === 'all') startAllAudio();
+    else startCurrentRootAudio();
+  }
+
+  function handleAudioEnded() {
+    advanceAudio(false);
   }
 
   function stopSpeaking() {
@@ -655,7 +864,10 @@
     readerView.classList.toggle('active', name === 'reader');
     quizView.classList.toggle('active', name === 'quiz');
     document.body.classList.toggle('reader-locked', name === 'reader');
-    if (name !== 'reader') window.scrollTo({ top: 0 });
+    if (name !== 'reader') {
+      pauseAudioPlayback();
+      window.scrollTo({ top: 0 });
+    }
   }
 
   function setMode(mode) {
@@ -1379,6 +1591,37 @@
       showToast('当前卡片暂无例句');
     }
   });
+  audioPlayBtn.addEventListener('click', toggleAudioPlayback);
+  audioSettingsBtn.addEventListener('click', () => {
+    audioSettingsPanel.hidden = !audioSettingsPanel.hidden;
+  });
+  audioSettingsClose.addEventListener('click', () => {
+    audioSettingsPanel.hidden = true;
+  });
+  audioLoopMode.addEventListener('change', () => {
+    audioSettings.loopMode = audioLoopMode.value;
+    saveAudioSettings();
+  });
+  audioOrderMode.addEventListener('change', () => {
+    audioSettings.orderMode = audioOrderMode.value;
+    saveAudioSettings();
+  });
+  audioRepeatCount.addEventListener('change', () => {
+    audioSettings.repeatCount = Number(audioRepeatCount.value);
+    saveAudioSettings();
+  });
+  audioPlayer.addEventListener('play', () => setAudioPlayingUI(true));
+  audioPlayer.addEventListener('pause', () => {
+    if (!audioPlayer.ended && !audioPlayer.seeking) setAudioPlayingUI(false);
+  });
+  audioPlayer.addEventListener('ended', handleAudioEnded);
+  audioPlayer.addEventListener('error', () => {
+    if (audioPlayer.src) {
+      showToast('音频加载失败，请检查 Drive 权限、链接类型或文件格式');
+      stopAudioPlayback();
+    }
+  });
+  syncAudioSettingsUI();
   favBtn.addEventListener('click', toggleFavorite);
   nextRootBtn.addEventListener('click', () => {
     const no = nextRootBtn.dataset.next;
@@ -1400,7 +1643,10 @@
   }
 
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) stopSpeaking();
+    if (document.hidden) {
+      stopSpeaking();
+      pauseAudioPlayback();
+    }
   });
 
   window.addEventListener('resize', updatePivot);
