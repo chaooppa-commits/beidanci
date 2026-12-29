@@ -669,7 +669,7 @@
       return direct;
     }
     if (id) {
-      return `https://drive.google.com/uc?export=download&id=${encodeURIComponent(id)}`;
+      return `${SHEET_API_URL}?type=audio&file_id=${encodeURIComponent(id)}`;
     }
     if (rootNo) return `${SHEET_API_URL}?type=audio&root_no=${encodeURIComponent(normalizeRootNo(rootNo))}`;
     return '';
