@@ -658,6 +658,12 @@
   function normalizeDriveAudioUrl(url, fileId, rootNo = '') {
     const direct = String(url || '').trim();
     const id = String(fileId || '').trim();
+
+    // 有文件 ID 时优先走 Apps Script，避免 Drive 下载接口返回 403/HTML。
+    if (id) {
+      return `${SHEET_API_URL}?type=audio&file_id=${encodeURIComponent(id)}`;
+    }
+
     if (direct && /^https?:\/\//i.test(direct)) {
       if (/drive\.google\.com\/file\/d\/([^/]+)/i.test(direct)) {
         const matched = direct.match(/drive\.google\.com\/file\/d\/([^/]+)/i);
@@ -669,9 +675,7 @@
       }
       return direct;
     }
-    if (id) {
-      return `${SHEET_API_URL}?type=audio&file_id=${encodeURIComponent(id)}`;
-    }
+
     if (rootNo) return `${SHEET_API_URL}?type=audio&root_no=${encodeURIComponent(normalizeRootNo(rootNo))}`;
     return '';
   }
