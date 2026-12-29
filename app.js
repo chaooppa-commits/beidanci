@@ -138,6 +138,20 @@
     }
   }
 
+  function normalizeImageUrl(imageUrl, fileId) {
+    const directUrl = String(imageUrl || '').trim();
+    if (directUrl && !/^https?:\/\/script\.google\.com\/macros\/s\/[^/]*\/exec\?[^#]*file_id=/.test(directUrl)) {
+      return directUrl;
+    }
+
+    const fallbackFileId = String(fileId || '').trim();
+    if (fallbackFileId) {
+      return `${SHEET_API_URL}?type=image&file_id=${encodeURIComponent(fallbackFileId)}`;
+    }
+
+    return directUrl;
+  }
+
   async function postSheetAction(action, payload) {
     const response = await fetch(SHEET_API_URL, {
       method: 'POST',
@@ -320,7 +334,11 @@
         image_file_id: root.image_file_id || previous.image_file_id || ''
       };
       if (root.imagery && !ROOT_IMAGERY[root.no]) ROOT_IMAGERY[root.no] = root.imagery;
-      if (root.image_url && !ROOT_IMAGES[root.no]) ROOT_IMAGES[root.no] = root.image_url;
+      if (root.image_file_id) {
+        ROOT_IMAGES[root.no] = normalizeImageUrl(root.image_url, root.image_file_id);
+      } else if (root.image_url && !ROOT_IMAGES[root.no]) {
+        ROOT_IMAGES[root.no] = root.image_url;
+      }
     });
 
     if (words.length) {
@@ -431,17 +449,40 @@
       ? '已从 Google Sheets 读取；编辑后先保存在本机'
       : '自动保存到本机；接入表格后同步到 Google Sheets';
     imageryStatus.classList.remove('saved');
-    const imageData = ROOT_IMAGES[root.no] || sheetMeta.image_url || '';
+    const imageFileId = sheetMeta.image_file_id || '';
+    const imageData = imageFileId
+      ? ''
+      : (ROOT_IMAGES[root.no] || sheetMeta.image_url || '');
     const imageCard = rootImage.closest('.root-image-card');
-    if (imageData) {
-      rootImage.src = imageData;
+    const imageUrl = normalizeImageUrl(imageData, imageFileId);
+
+    rootImage.onerror = () => {
+      console.warn('图片加载失败：', imageUrl);
+      rootImage.hidden = true;
+      imageCard.classList.remove('has-image');
+      imageCard.classList.add('image-load-error');
+      const errorTip = imageCard.querySelector('.image-error-tip');
+      if (errorTip) {
+        errorTip.textContent = '图片地址加载失败，请检查 Apps Script 图片读取接口或 Drive 权限';
+        errorTip.hidden = false;
+      }
+    };
+
+    if (imageUrl) {
+      rootImage.src = imageUrl;
       rootImage.hidden = false;
       imageCard.classList.add('has-image');
+      imageCard.classList.remove('image-load-error');
+      const errorTip = imageCard.querySelector('.image-error-tip');
+      if (errorTip) errorTip.hidden = true;
       uploadImageBtn.setAttribute('aria-label', '替换手绘图片');
     } else {
       rootImage.removeAttribute('src');
       rootImage.hidden = true;
       imageCard.classList.remove('has-image');
+      imageCard.classList.remove('image-load-error');
+      const errorTip = imageCard.querySelector('.image-error-tip');
+      if (errorTip) errorTip.hidden = true;
       uploadImageBtn.setAttribute('aria-label', '上传手绘图片');
     }
 
@@ -453,7 +494,7 @@
       const parts = partsHtml(item.parts, item.decomposition);
       const derivatives = item.derivatives?.length
         ? `<div class="overview-derivatives">${item.derivatives.map(d => `
-            <div class="overview-derivative">${escapeHtml(partsForDerivative(item, d.word))} —— <b>${escapeHtml(d.word)}</b> ${escapeHtml(d.info || '')}</div>
+            <div class="overview-derivative">${partsForDerivative(item, d.word)} —— <b>${escapeHtml(d.word)}</b> ${escapeHtml(d.info || '')}</div>
           `).join('')}</div>`
         : '';
       const example = item.example_en
