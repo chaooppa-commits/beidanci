@@ -86,6 +86,7 @@
   const cardMeta = $('#cardMeta');
   const wordFullEl = $('#wordFull');
   const wordExplodedEl = $('#wordExploded');
+  const wordStageEl = $('#wordStage');
   const explodeBtn = $('#explodeBtn');
   const speakWordBtn = $('#speakWordBtn');
   const speakExampleBtn = $('#speakExampleBtn');
@@ -746,12 +747,13 @@
     card.style.setProperty('--pivot-y', `${pivotY}%`);
   }
 
-  function showSkeleton() {
+  function showSkeleton(animate = true) {
     card.style.visibility = 'hidden';
-    cardStage.querySelector('.card-skeleton')?.remove();
+    const existing = cardStage.querySelector('.card-skeleton');
+    if (existing) existing.remove();
 
     const skeleton = document.createElement('div');
-    skeleton.className = 'card-skeleton';
+    skeleton.className = `card-skeleton${animate ? ' skeleton-enter' : ''}`;
     skeleton.style.setProperty('--pivot-y', card.style.getPropertyValue('--pivot-y') || '78%');
     skeleton.innerHTML = `
       <div class="sk-line w40"></div>
@@ -762,10 +764,15 @@
       <div class="sk-button"></div>
     `;
     cardStage.appendChild(skeleton);
+    return skeleton;
   }
 
   function removeSkeleton() {
-    cardStage.querySelector('.card-skeleton')?.remove();
+    const skeleton = cardStage.querySelector('.card-skeleton');
+    if (skeleton) {
+      skeleton.classList.add('skeleton-leave');
+      window.setTimeout(() => skeleton.remove(), 200);
+    }
     card.style.visibility = '';
   }
 
@@ -871,17 +878,31 @@
 
     state.animating = true;
     updatePivot();
-    const targetAngle = delta > 0 ? -12 : 12;
-    card.style.transition = 'transform .16s ease-out, opacity .16s ease-out';
-    card.style.opacity = '0';
+
+    const releaseAngle = Math.max(3, Math.min(10, Math.abs(fromAngle)));
+    const targetAngle = delta > 0 ? -releaseAngle : releaseAngle;
+    card.style.transition = 'transform 120ms ease-out, opacity 120ms ease-out';
+    card.style.opacity = '0.3';
     card.style.transform = `rotate(${targetAngle}deg)`;
 
     window.setTimeout(() => {
-      showSkeleton();
+      const skeleton = showSkeleton(true);
+      card.style.visibility = 'hidden';
+      card.style.opacity = '1';
+      card.style.transform = 'rotate(0deg)';
+      card.style.transition = 'none';
+
       state.index = nextIndex;
       renderCard(delta > 0 ? 'left' : 'right');
-      window.setTimeout(() => { state.animating = false; }, 260);
-    }, 160);
+
+      window.setTimeout(() => {
+        skeleton?.classList.add('skeleton-leave');
+        window.setTimeout(() => {
+          skeleton?.remove();
+          state.animating = false;
+        }, 200);
+      }, 120);
+    }, 120);
   }
 
   let swipeStartX = 0;
@@ -900,8 +921,8 @@
   function applySwipeAngle(angle) {
     swipeAngle = angle;
     const absAngle = Math.abs(angle);
-    const fadeProgress = Math.max(0, Math.min(1, (absAngle - 5) / 5));
-    const opacity = 1 - fadeProgress * 0.2;
+    const fadeProgress = Math.max(0, Math.min(1, (absAngle - 3) / 7));
+    const opacity = 1 - fadeProgress * 0.7;
     card.style.transition = 'none';
     card.style.transform = `rotate(${angle}deg)`;
     card.style.opacity = String(opacity);
@@ -963,7 +984,7 @@
     }
 
     const angle = swipeAngleForDx(dx);
-    if (Math.abs(angle) > 5) {
+    if (Math.abs(angle) >= 3) {
       go(dx < 0 ? 1 : -1, angle);
     } else {
       resetCardTransform();
@@ -1295,7 +1316,15 @@
   });
   quizNextBtn.addEventListener('click', nextQuizQuestion);
   explodeBtn.addEventListener('click', toggleExplode);
-  speakWordBtn.addEventListener('click', () => {
+  wordStageEl.addEventListener('click', toggleExplode);
+  wordStageEl.addEventListener('keydown', event => {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      toggleExplode();
+    }
+  });
+  speakWordBtn.addEventListener('click', event => {
+    event.stopPropagation();
     const item = state.list[state.index];
     if (item?.word) speakText(item.word, speakWordBtn, 0.75);
   });
@@ -1337,4 +1366,3 @@
   renderHome();
   loadSheetData();
 })();
-//（注：内容由AI生成）

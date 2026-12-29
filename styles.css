@@ -235,7 +235,13 @@ button:active { transform: scale(.97); }
   position: absolute; inset: 0; border-radius: var(--radius); background: var(--surface);
   border: 1px solid var(--line); box-shadow: var(--shadow); padding: 24px 20px;
   display: flex; flex-direction: column; gap: 18px; overflow: hidden;
-  transform-origin: 50% var(--pivot-y, 78%); animation: skeletonIn .2s ease both;
+  transform-origin: 50% var(--pivot-y, 78%);
+}
+.card-skeleton.skeleton-enter {
+  animation: skeletonGrow .2s cubic-bezier(.2,.8,.2,1) both;
+}
+.card-skeleton.skeleton-leave {
+  animation: skeletonFade .2s ease-out both;
 }
 .card-skeleton::after {
   content: ""; position: absolute; inset: 0;
@@ -247,15 +253,34 @@ button:active { transform: scale(.97); }
 .sk-word { height: 52px; width: 62%; align-self: center; margin: 10px 0; border-radius: 18px; }
 .sk-box { height: 104px; border-radius: 20px; }
 .sk-button { height: 54px; width: 76%; align-self: center; border-radius: 18px; margin-top: auto; }
-@keyframes skeletonIn { from { opacity: 0; transform: rotate(2deg); } to { opacity: 1; transform: rotate(0); } }
+@keyframes skeletonGrow {
+  from { opacity: 0; transform: scale(.9); }
+  to { opacity: 1; transform: scale(1); }
+}
+@keyframes skeletonFade {
+  from { opacity: 1; transform: scale(1); }
+  to { opacity: 0; transform: scale(1.015); }
+}
 @keyframes shimmer { to { transform: translateX(100%); } }
 .card-meta { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--muted); font-size: 12px; font-weight: 700; }
 .card-meta .root-chip { padding: 5px 9px; border-radius: 999px; background: var(--blue-soft); color: var(--blue); }
-.word-area { text-align: center; padding: 10px 0 4px; height: 132px; flex: 0 0 132px; display: flex; align-items: flex-start; justify-content: center; overflow: hidden; }
-.word-stage { position: relative; width: 100%; height: 100%; display: flex; align-items: flex-start; justify-content: center; }
-.word-row { position: absolute; top: 0; left: 0; right: 0; height: 56px; display: flex; align-items: flex-start; justify-content: center; gap: 8px; width: 100%; }
+.word-area {
+  position: relative; text-align: center; padding: 10px 12px 4px; height: 154px; flex: 0 0 154px;
+  display: flex; align-items: flex-start; justify-content: center; overflow: hidden;
+  border: 2px solid rgba(37, 99, 235, .72); border-radius: 22px;
+  background: rgba(234, 242, 255, .22);
+}
+.word-stage {
+  position: relative; width: 100%; height: 100%; display: flex; align-items: flex-start; justify-content: center;
+  cursor: pointer; user-select: none; -webkit-user-select: none;
+}
+.word-row {
+  position: absolute; top: 0; left: 0; right: 0; height: 56px; display: flex; align-items: flex-start; justify-content: center;
+  gap: 8px; width: 100%; opacity: 1; transform: translateX(0) scale(1);
+  transition: transform 200ms cubic-bezier(.2,.8,.2,1), opacity 200ms ease;
+}
 .word-full {
-  display: block; max-width: calc(100% - 44px);
+  display: block; max-width: 100%;
   font-size: clamp(36px, 9.5vw, 50px); line-height: 56px; font-weight: 850; letter-spacing: -.045em;
   word-break: break-word; user-select: text; -webkit-user-select: text;
 }
@@ -269,13 +294,27 @@ button:active { transform: scale(.97); }
 .speak-btn.small svg { width: 18px; height: 18px; }
 .speak-btn:active { transform: scale(.94); }
 .speak-btn.speaking { color: var(--blue); background: var(--blue-soft); }
-.exploded .speak-btn { display: none; }
-.exploded .word-row { gap: 0; }
-.exploded .word-full { max-width: 100%; }
-.word-exploded { display: none; position: absolute; top: 0; left: 0; right: 0; height: 56px; flex-wrap: nowrap; justify-content: center; align-content: flex-start; gap: 12px; width: 100%; overflow: hidden; }
-.exploded .word-row { visibility: hidden; }
-.exploded .word-exploded { display: flex; }
-.word-part { display: inline-flex; flex-direction: column; align-items: center; gap: 7px; min-width: 0; padding: 0; }
+.word-speak-btn {
+  position: absolute; right: 8px; bottom: 6px; z-index: 3;
+  background: rgba(255,255,255,.82); box-shadow: 0 5px 14px rgba(16,24,40,.1);
+}
+.exploded .word-row {
+  opacity: 0; transform: translateX(-14px) scale(.96); pointer-events: none;
+}
+.word-exploded {
+  display: flex; position: absolute; top: 0; left: 0; right: 0; height: 132px;
+  flex-wrap: nowrap; justify-content: center; align-content: flex-start; gap: 12px; width: 100%;
+  overflow: hidden; opacity: 0; transform: translateX(14px) scale(.96);
+  transition: transform 200ms cubic-bezier(.2,.8,.2,1), opacity 200ms ease;
+  pointer-events: none;
+}
+.exploded .word-exploded {
+  opacity: 1; transform: translateX(0) scale(1); pointer-events: auto;
+}
+.word-part {
+  display: inline-flex; flex-direction: column; align-items: center; gap: 7px; min-width: 0; padding: 0;
+  transition: transform 200ms cubic-bezier(.2,.8,.2,1);
+}
 .word-part.prefix { color: var(--blue); }
 .word-part.root { color: var(--purple); }
 .word-part.suffix { color: var(--green); }
@@ -283,7 +322,7 @@ button:active { transform: scale(.97); }
   white-space: nowrap; font-size: clamp(36px, 9.5vw, 50px); line-height: 56px; font-weight: 850; letter-spacing: -.045em;
 }
 .word-part .part-meaning {
-  max-width: 132px; color: var(--muted); font-size: 12px; line-height: 1.35; font-weight: 650; text-align: center;
+  max-width: 132px; color: #333333; font-size: 12px; line-height: 1.35; font-weight: 650; text-align: center;
 }
 .word-part .part-meaning::before { content: none; }
 .explode-btn {
@@ -366,12 +405,12 @@ button:active { transform: scale(.97); }
 
 @media (max-height: 760px) {
   .word-card { gap: 11px; padding: 18px 16px 14px; }
-  .word-area { height: 104px; flex-basis: 104px; padding: 4px 0 2px; }
-  .word-row, .word-exploded { height: 52px; }
+  .word-area { height: 126px; flex-basis: 126px; padding: 4px 10px 2px; }
+  .word-row { height: 52px; }
+  .word-exploded { height: 112px; }
   .word-full { line-height: 52px; }
   .word-part .part-text { line-height: 52px; }
   .example-box, .meaning-box { padding: 12px; }
   .example-box { height: 104px; flex-basis: 104px; }
   .explode-btn { min-height: 46px; }
 }
-/* （注：内容由AI生成） */
