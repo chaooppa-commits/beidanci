@@ -629,6 +629,8 @@
   let audioIndex = 0;
   let audioRepeatLeft = 1;
   let audioPlaying = false;
+  let currentAudioObjectUrl = '';
+  let audioLoadToken = 0;
 
   function loadAudioSettings() {
     try {
@@ -699,10 +701,32 @@
       : '<path d="M8 5.5v13a1 1 0 0 0 1.54.84l10-6.5a1 1 0 0 0 0-1.68l-10-6.5A1 1 0 0 0 8 5.5Z"></path>';
   }
 
+  function revokeAudioObjectUrl() {
+    if (currentAudioObjectUrl) {
+      URL.revokeObjectURL(currentAudioObjectUrl);
+      currentAudioObjectUrl = '';
+    }
+  }
+
+  function dataUriToBlobUrl(dataUri) {
+    const match = String(dataUri || '').match(/^data:(audio\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+    if (!match) throw new Error('无效的音频 data URI');
+
+    const mime = match[1] === 'audio/mp3' ? 'audio/mpeg' : match[1];
+    const binary = atob(match[2].replace(/\s+/g, ''));
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return URL.createObjectURL(new Blob([bytes], { type: mime }));
+  }
+
   function stopAudioPlayback(resetQueue = true) {
+    audioLoadToken += 1;
     audioPlayer.pause();
     audioPlayer.removeAttribute('src');
     audioPlayer.load();
+    revokeAudioObjectUrl();
     if (resetQueue) {
       audioQueue = [];
       audioIndex = 0;
@@ -755,17 +779,35 @@
       return;
     }
 
+    const loadToken = audioLoadToken + 1;
+    audioLoadToken = loadToken;
     setAudioPlayingUI(true);
     showToast('正在加载音频...');
 
     try {
-      const playableSrc = await loadCloudAudio(url);
-      audioPlayer.src = playableSrc;
+      const dataUri = await loadCloudAudio(url);
+      if (loadToken !== audioLoadToken) return;
+
+      revokeAudioObjectUrl();
+      const srcToPlay = dataUri.startsWith('data:audio/')
+        ? dataUriToBlobUrl(dataUri)
+        : dataUri;
+
+      if (srcToPlay !== dataUri) currentAudioObjectUrl = srcToPlay;
+      audioPlayer.src = srcToPlay;
       audioPlayer.currentTime = 0;
       await audioPlayer.play();
+
+      if (loadToken !== audioLoadToken) return;
+      console.log('音频已加载：', {
+        root: item.no,
+        duration: audioPlayer.duration,
+        src: srcToPlay.startsWith('blob:') ? 'blob:' : srcToPlay
+      });
     } catch (error) {
+      if (loadToken !== audioLoadToken) return;
       console.warn('音频播放失败：', error);
-      showToast('音频加载或播放失败，请查看控制台');
+      showToast(`音频加载或播放失败：${error.message || error}`);
       stopAudioPlayback();
     }
   }
